@@ -297,7 +297,7 @@
   </section>
 </main>
 
-<footer>Wesołych Świąt! Dane zapisują się w tej przeglądarce.</footer>
+<footer>Wesołych Świąt! · <span id="syncStatus"></span></footer>
 
 <template id="reindeerTpl">
   <div class="reindeer">
@@ -335,72 +335,82 @@
   </div>
 </template>
 
-<script>
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+import {
+  getFirestore, collection, doc, onSnapshot, addDoc, setDoc, updateDoc, deleteDoc, serverTimestamp
+} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+
+const firebaseConfig = {
+  apiKey: "AIzaSyBqt4AZmfd-3xs-4FCgxxZs2idmgQr93JY",
+  authDomain: "wigilia2026-63595.firebaseapp.com",
+  projectId: "wigilia2026-63595",
+  storageBucket: "wigilia2026-63595.firebasestorage.app",
+  messagingSenderId: "1098477449900",
+  appId: "1:1098477449900:web:2e5106f03efd3a6fad6509"
+};
+
 (function () {
-  // ---------- storage (safe) ----------
-  const KEY = 'wigilia2026';
-  const defaults = {
-    todos: [
-      { id: 1, what: 'Barszcz z uszkami', who: '', done: false },
-      { id: 2, what: 'Pierogi z kapustą i grzybami', who: '', done: false },
-      { id: 3, what: 'Karp / ryba', who: '', done: false },
-      { id: 4, what: 'Makowiec', who: '', done: false },
-      { id: 5, what: 'Kompot z suszu', who: '', done: false }
-    ],
-    note24: '', note25: '', gifts: []
-  };
-  let state;
-  try { state = JSON.parse(localStorage.getItem(KEY)) || defaults; }
-  catch (e) { state = defaults; }
-  state = Object.assign({}, defaults, state);
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
-  const uid = () => Date.now() + Math.floor(Math.random() * 1000);
+  // ---------- shared data (Firestore) ----------
+  const db = getFirestore(initializeApp(firebaseConfig));
+  const COL = collection(db, 'wigilia2026');
+  const status = document.getElementById('syncStatus');
+  const setStatus = (t, ok) => { status.textContent = t; status.style.color = ok ? '#9fd8b8' : '#f2a3a9'; };
+
+  const SEED = ['Barszcz z uszkami', 'Pierogi z kapustą i grzybami', 'Karp / ryba', 'Makowiec', 'Kompot z suszu'];
+  let todos = [], gifts = [], seeded = false;
+  const fail = e => { console.error(e); setStatus('⚠️ Nie udało się zapisać – sprawdź internet', false); };
 
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const byTime = (a, b) => (a.createdAt || 0) - (b.createdAt || 0);
 
   // ---------- TODO ----------
   const todoList = document.getElementById('todoList');
   function renderTodos() {
     todoList.innerHTML = '';
-    if (!state.todos.length) todoList.appendChild(el('li', 'empty-state', 'Jeszcze nic tu nie ma – dodaj pierwszą potrawę!'));
-    state.todos.forEach(t => {
+    if (!todos.length) todoList.appendChild(el('li', 'empty-state', 'Jeszcze nic tu nie ma – dodaj pierwszą potrawę!'));
+    todos.forEach(t => {
       const li = el('li', t.done ? 'done' : '');
-      const cb = el('input', 'check'); cb.type = 'checkbox'; cb.checked = t.done; cb.title = 'Gotowe';
-      cb.onchange = () => { t.done = cb.checked; save(); renderTodos(); };
+      const cb = el('input', 'check'); cb.type = 'checkbox'; cb.checked = !!t.done; cb.title = 'Gotowe';
+      cb.onchange = () => updateDoc(doc(COL, t.id), { done: cb.checked }).catch(fail);
       const what = el('div', 'what', t.what);
       const who = el('span', 'who' + (t.who ? '' : ' empty'), t.who || 'nikt jeszcze');
       who.title = 'Kliknij, aby zmienić osobę'; who.style.cursor = 'pointer';
       who.onclick = () => {
-        const v = prompt('Kto się tym zajmie?', t.who);
-        if (v !== null) { t.who = v.trim().slice(0, 40); save(); renderTodos(); }
+        const v = prompt('Kto się tym zajmie?', t.who || '');
+        if (v !== null) updateDoc(doc(COL, t.id), { who: v.trim().slice(0, 40) }).catch(fail);
       };
       const del = el('button', 'del', '✕'); del.title = 'Usuń';
-      del.onclick = () => { state.todos = state.todos.filter(x => x.id !== t.id); save(); renderTodos(); };
+      del.onclick = () => { if (confirm(`Usunąć „${t.what}”?`)) deleteDoc(doc(COL, t.id)).catch(fail); };
       li.append(cb, what, who, del);
       todoList.appendChild(li);
     });
-    const done = state.todos.filter(t => t.done).length;
-    document.getElementById('todoProgressText').textContent = `${done} z ${state.todos.length} gotowe`;
-    document.getElementById('todoBar').style.width = state.todos.length ? (done / state.todos.length * 100) + '%' : '0';
+    const done = todos.filter(t => t.done).length;
+    document.getElementById('todoProgressText').textContent = `${done} z ${todos.length} gotowe`;
+    document.getElementById('todoBar').style.width = todos.length ? (done / todos.length * 100) + '%' : '0';
   }
   document.getElementById('todoForm').onsubmit = e => {
     e.preventDefault();
     const w = document.getElementById('todoWhat'), p = document.getElementById('todoWho');
     if (!w.value.trim()) return;
-    state.todos.push({ id: uid(), what: w.value.trim(), who: p.value.trim(), done: false });
+    addDoc(COL, { type: 'todo', what: w.value.trim().slice(0, 120), who: p.value.trim().slice(0, 40), done: false, createdAt: Date.now() }).catch(fail);
     w.value = ''; p.value = ''; w.focus();
-    save(); renderTodos();
   };
 
   // ---------- NOTES ----------
+  const notes = {};
   ['24', '25'].forEach(d => {
     const ta = document.getElementById('note' + d), badge = document.getElementById('saved' + d);
-    ta.value = state['note' + d] || '';
-    let t;
+    let timer, hide;
+    notes[d] = ta;
     ta.addEventListener('input', () => {
-      state['note' + d] = ta.value; save();
-      badge.classList.add('show'); clearTimeout(t);
-      t = setTimeout(() => badge.classList.remove('show'), 1200);
+      clearTimeout(timer);
+      badge.textContent = 'Zapisuję…'; badge.classList.add('show');
+      timer = setTimeout(() => {
+        setDoc(doc(COL, 'note-' + d), { type: 'note', text: ta.value, updatedAt: Date.now() })
+          .then(() => { badge.textContent = 'Zapisano ✓'; clearTimeout(hide); hide = setTimeout(() => badge.classList.remove('show'), 1200); })
+          .catch(fail);
+      }, 600);
     });
   });
 
@@ -408,18 +418,18 @@
   const giftList = document.getElementById('giftList');
   function renderGifts() {
     giftList.innerHTML = '';
-    if (!state.gifts.length) giftList.appendChild(el('li', 'empty-state', 'Brak prezentów na liście. Mikołaj czeka na pomysły!'));
-    state.gifts.forEach(g => {
+    if (!gifts.length) giftList.appendChild(el('li', 'empty-state', 'Brak prezentów na liście. Mikołaj czeka na pomysły!'));
+    gifts.forEach(g => {
       const li = el('li', g.done ? 'done' : '');
-      const cb = el('input', 'check'); cb.type = 'checkbox'; cb.checked = g.done; cb.title = 'Kupione';
-      cb.onchange = () => { g.done = cb.checked; save(); renderGifts(); };
+      const cb = el('input', 'check'); cb.type = 'checkbox'; cb.checked = !!g.done; cb.title = 'Kupione';
+      cb.onchange = () => updateDoc(doc(COL, g.id), { done: cb.checked }).catch(fail);
       const what = el('div', 'what', g.what);
       if (g.from) what.appendChild(el('small', null, 'kupuje: ' + g.from));
       const forEl = el('span', 'for', '🎁 ' + g.for);
-      const status = el('span', 'who' + (g.done ? '' : ' empty'), g.done ? 'kupione' : 'do kupienia');
+      const st = el('span', 'who' + (g.done ? '' : ' empty'), g.done ? 'kupione' : 'do kupienia');
       const del = el('button', 'del', '✕'); del.title = 'Usuń';
-      del.onclick = () => { state.gifts = state.gifts.filter(x => x.id !== g.id); save(); renderGifts(); };
-      li.append(cb, what, forEl, status, del);
+      del.onclick = () => { if (confirm(`Usunąć prezent „${g.what}”?`)) deleteDoc(doc(COL, g.id)).catch(fail); };
+      li.append(cb, what, forEl, st, del);
       giftList.appendChild(li);
     });
   }
@@ -427,12 +437,31 @@
     e.preventDefault();
     const f = document.getElementById('giftFor'), w = document.getElementById('giftWhat'), b = document.getElementById('giftFrom');
     if (!f.value.trim() || !w.value.trim()) return;
-    state.gifts.push({ id: uid(), for: f.value.trim(), what: w.value.trim(), from: b.value.trim(), done: false });
+    addDoc(COL, { type: 'gift', for: f.value.trim().slice(0, 40), what: w.value.trim().slice(0, 120), from: b.value.trim().slice(0, 40), done: false, createdAt: Date.now() }).catch(fail);
     f.value = ''; w.value = ''; b.value = ''; f.focus();
-    save(); renderGifts();
   };
 
-  renderTodos(); renderGifts();
+  // ---------- live sync ----------
+  setStatus('Łączę z bazą…', true);
+  onSnapshot(COL, { includeMetadataChanges: true }, snap => {
+    const all = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    todos = all.filter(x => x.type === 'todo').sort(byTime);
+    gifts = all.filter(x => x.type === 'gift').sort(byTime);
+    all.filter(x => x.type === 'note').forEach(n => {
+      const ta = notes[n.id.replace('note-', '')];
+      if (ta && document.activeElement !== ta && ta.value !== n.text) ta.value = n.text || '';
+    });
+    renderTodos(); renderGifts();
+
+    if (!snap.metadata.fromCache) {
+      setStatus(snap.metadata.hasPendingWrites ? 'Zapisuję…' : '🟢 Połączono – zmiany widzą wszyscy na żywo', true);
+      if (!seeded && snap.empty) {
+        seeded = true;
+        SEED.forEach((what, i) => setDoc(doc(COL, 'seed-' + (i + 1)), { type: 'todo', what, who: '', done: false, createdAt: i + 1 }).catch(fail));
+      }
+      seeded = true;
+    }
+  }, err => { console.error(err); setStatus('⚠️ Brak dostępu do bazy (' + err.code + ')', false); });
 
   // ---------- Countdown ----------
   function countdown() {
